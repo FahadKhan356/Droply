@@ -70,6 +70,13 @@ function formatBytesWeb(bytes: number): string {
 
 export default function TransfersPage() {
   const [stagedFiles, setStagedFiles] = useState<RealFileEntry[]>([]);
+  const [receivedFiles, setReceivedFiles] = useState<RealFileEntry[]>([]);
+  const [incomingPrompt, setIncomingPrompt] = useState<{
+    transferId: string;
+    senderName: string;
+    files: Array<{ file_name: string; file_size: number }>;
+    totalSize: number;
+  } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [selectedPeerId, setSelectedPeerId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -114,7 +121,7 @@ export default function TransfersPage() {
         setSelectedPeerId(mappedPeers[0].id);
       }
 
-      // Do not auto-stage default files; staging should only contain user-selected files
+      setReceivedFiles(files || []);
       setLiveTransfers(txBundle.transfers || []);
       setHistoryList(txBundle.history || []);
     } catch {}
@@ -177,6 +184,19 @@ export default function TransfersPage() {
         try {
           const parsed = JSON.parse(ev.data);
           loadAllRealData();
+
+          if (parsed.type === 'web_share_ready') {
+            setIncomingPrompt({
+              transferId: parsed.payload?.transfer_id || '',
+              senderName: parsed.payload?.sender?.device_name || 'Nearby Device',
+              files: (parsed.payload?.files || []).map((f: any) => ({
+                file_name: f.file_name,
+                file_size: f.file_size,
+              })),
+              totalSize: parsed.payload?.total_size || 0,
+            });
+          }
+
           if (
             parsed.type === 'transfer_update' &&
             parsed.payload?.status === 'Completed'
@@ -197,6 +217,23 @@ export default function TransfersPage() {
       if (es) es.close();
     };
   }, [loadAllRealData]);
+
+  const handleDownloadAllIncoming = (files: Array<{ file_name: string }>) => {
+    if (!files || files.length === 0) return;
+    files.forEach((f, idx) => {
+      setTimeout(() => {
+        const a = document.createElement('a');
+        a.href = `${getDaemonApiUrl()}/files/download?name=${encodeURIComponent(f.file_name)}`;
+        a.download = f.file_name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }, idx * 250);
+    });
+    setToastMessage(`Downloading ${files.length} file(s) directly to your device storage!`);
+    setTimeout(() => setToastMessage(null), 4000);
+    setIncomingPrompt(null);
+  };
 
   const handleRescan = async () => {
     setIsScanning(true);
@@ -650,6 +687,107 @@ export default function TransfersPage() {
               </div>
             </div>
           </section>
+
+          {/* ================= RECEIVED FILES & LOCAL DOWNLOADS (READY TO SAVE) ================= */}
+          <section id="received" className="rounded-3xl bg-white/90 backdrop-blur-xl p-8 border border-slate-200/80 shadow-sm flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-xs">
+                  <Download className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-lg font-bold text-on-surface">
+                      Received Files & Downloads
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold font-mono">
+                      {receivedFiles.length} Available
+                    </span>
+                  </div>
+                  <p className="text-xs text-on-surface-variant mt-0.5">
+                    Files transferred to this device — click Save to download directly to your mobile or desktop storage
+                  </p>
+                </div>
+              </div>
+
+              {receivedFiles.length > 0 && (
+                <button
+                  onClick={() => handleDownloadAllIncoming(receivedFiles.map((f) => ({ file_name: f.name })))}
+                  className="h-9 px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs transition-all active:scale-95"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download All to Device</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              {receivedFiles.length === 0 ? (
+                <div className="p-8 rounded-2xl bg-surface-container-low/60 border border-slate-200/50 flex flex-col items-center justify-center text-center gap-2">
+                  <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-500 flex items-center justify-center mb-1">
+                    <Download className="w-6 h-6" />
+                  </div>
+                  <p className="text-sm font-bold text-on-surface">No Received Files Yet</p>
+                  <p className="text-xs text-on-surface-variant max-w-md">
+                    When another device sends files to this device, they will immediately appear here with direct Save / Download and Open options.
+                  </p>
+                </div>
+              ) : (
+                receivedFiles.map((file, idx) => (
+                  <div
+                    key={`${file.id}-${idx}`}
+                    className="group flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-surface-container-low/70 hover:bg-white hover:shadow-md transition-all border border-slate-200/50 gap-3"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`w-11 h-11 rounded-xl ${file.color_bg || 'bg-primary'} flex items-center justify-center text-white shrink-0 shadow-xs`}
+                      >
+                        {file.type === 'video' && <Video className="w-5 h-5" />}
+                        {file.type === 'audio' && <Music className="w-5 h-5" />}
+                        {file.type === 'photo' && <Eye className="w-5 h-5" />}
+                        {file.type === 'doc' && <FileText className="w-5 h-5" />}
+                        {file.type === 'archive' && <FileArchive className="w-5 h-5" />}
+                        {file.type === 'sheet' && <FileText className="w-5 h-5" />}
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-on-surface truncate">
+                            {file.name}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-surface-container-high text-[10px] font-extrabold uppercase font-mono text-on-surface-variant">
+                            {file.ext}
+                          </span>
+                        </div>
+                        <span className="text-xs text-on-surface-variant font-mono">
+                          {file.size_str} • Verified SHA-256 • {file.date_str}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={`${getDaemonApiUrl()}/files/download?name=${encodeURIComponent(file.name)}`}
+                        download={file.name}
+                        className="h-9 px-4 rounded-full bg-primary hover:bg-primary-container text-white text-xs font-bold flex items-center gap-1.5 shadow-sm shadow-primary/20 transition-all active:scale-95"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Save to Device</span>
+                      </a>
+                      <a
+                        href={`${getDaemonApiUrl()}/files/download?name=${encodeURIComponent(file.name)}&inline=true`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="h-9 px-3 rounded-full bg-white hover:bg-surface-container text-on-surface text-xs font-semibold flex items-center gap-1.5 border border-slate-200/60 shadow-xs transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 text-primary" />
+                        <span>Open / Play</span>
+                      </a>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
         </div>
 
         {/* ================= COLUMN 3: RIGHT / PERSISTENT TRANSFER MANAGER (4 COLS) ================= */}
@@ -815,24 +953,41 @@ export default function TransfersPage() {
             {historyList.slice(0, 6).map((h) => (
               <div
                 key={h.transfer_id}
-                className="p-4 rounded-2xl bg-white/95 border border-slate-200/70 flex items-center justify-between shadow-xs"
+                className="p-4 rounded-2xl bg-white/95 border border-slate-200/70 flex flex-col gap-2.5 shadow-xs"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center shrink-0 text-emerald-600">
-                    <CheckCircle2 className="w-4 h-4" />
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center shrink-0 text-emerald-600">
+                      <CheckCircle2 className="w-4 h-4" />
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-bold text-on-surface truncate max-w-[180px]">
+                        {h.file_names.join(', ')}
+                      </span>
+                      <span className="text-[10px] text-on-surface-variant font-mono">
+                        {formatBytesWeb(h.total_size_bytes)} • {h.peer_device_name}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-xs font-bold text-on-surface truncate">
-                      {h.file_names.join(', ')}
-                    </span>
-                    <span className="text-[10px] text-on-surface-variant font-mono">
-                      {formatBytesWeb(h.total_size_bytes)} • {h.peer_device_name}
-                    </span>
-                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                    {h.status}
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                  {h.status}
-                </span>
+
+                <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-100">
+                  {h.file_names.map((fname, fidx) => (
+                    <a
+                      key={fidx}
+                      href={`${getDaemonApiUrl()}/files/download?name=${encodeURIComponent(fname)}`}
+                      download={fname}
+                      className="px-3 py-1 rounded-full bg-primary/10 hover:bg-primary text-primary hover:text-white text-[11px] font-bold flex items-center gap-1 transition-all"
+                      title={`Save ${fname} to device`}
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Save {fname.length > 15 ? fname.slice(0, 12) + '...' : fname}</span>
+                    </a>
+                  ))}
+                </div>
               </div>
             ))}
 
@@ -847,6 +1002,72 @@ export default function TransfersPage() {
           </div>
         </div>
       </div>
+
+      {/* ================= INCOMING TRANSFER AIRDROP POPUP MODAL ================= */}
+      {incomingPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl border border-slate-200 flex flex-col gap-5 transform scale-100 transition-all">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shadow-xs">
+                  <Radio className="w-6 h-6 animate-pulse" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-bold text-tertiary uppercase tracking-wider">
+                    Incoming Transfer
+                  </span>
+                  <h3 className="text-lg font-bold text-on-surface">
+                    {incomingPrompt.senderName}
+                  </h3>
+                </div>
+              </div>
+              <button
+                onClick={() => setIncomingPrompt(null)}
+                className="w-8 h-8 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center text-on-surface-variant transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-surface-container-low/80 border border-slate-200/50 flex flex-col gap-2">
+              <span className="text-xs font-semibold text-on-surface-variant">
+                Files ready to download ({formatBytesWeb(incomingPrompt.totalSize)}):
+              </span>
+              <div className="max-h-40 overflow-y-auto flex flex-col gap-1.5 pr-1">
+                {incomingPrompt.files.map((f, i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between text-xs py-1.5 px-2.5 rounded-xl bg-white border border-slate-100 shadow-xs"
+                  >
+                    <span className="font-semibold text-on-surface truncate max-w-[200px]">
+                      {f.file_name}
+                    </span>
+                    <span className="text-on-surface-variant font-mono text-[11px]">
+                      {formatBytesWeb(f.file_size)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setIncomingPrompt(null)}
+                className="flex-1 h-11 rounded-full bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-bold transition-colors"
+              >
+                Dismiss
+              </button>
+              <button
+                onClick={() => handleDownloadAllIncoming(incomingPrompt.files)}
+                className="flex-1 h-11 rounded-full bg-primary hover:bg-primary-container text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md shadow-primary/25 transition-all active:scale-95"
+              >
+                <Download className="w-4 h-4" />
+                <span>Save to Device</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toastMessage && (
         <div className="fixed bottom-8 right-8 z-50 bg-inverse-surface text-inverse-on-surface px-6 py-3.5 rounded-2xl shadow-xl flex items-center gap-3">

@@ -9,6 +9,7 @@ import {
   Upload,
   QrCode,
   History,
+  Download,
   ShieldCheck,
   Settings,
   HardDrive,
@@ -33,6 +34,7 @@ export const Sidebar: React.FC = () => {
     const handleHash = () => {
       const h = window.location.hash;
       if (h === '#dropzone') setActiveSection('dropzone');
+      else if (h === '#received') setActiveSection('received');
       else if (h === '#pair-qr') setActiveSection('pair-qr');
       else if (h === '#transfers') setActiveSection('transfers');
       else setActiveSection('radar');
@@ -45,6 +47,7 @@ export const Sidebar: React.FC = () => {
   const navItems = [
     { name: 'Home / Radar', id: 'radar', href: '/', icon: Radio },
     { name: 'Send Files', id: 'dropzone', href: '/#dropzone', icon: Upload },
+    { name: 'Received Files', id: 'received', href: '/#received', icon: Download },
     { name: 'Receive & QR', id: 'pair-qr', href: '/#pair-qr', icon: QrCode },
     { name: 'Transfer History', id: 'transfers', href: '/#transfers', icon: History },
   ];

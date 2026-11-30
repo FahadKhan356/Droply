@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -420,21 +421,59 @@ func (n *DroplyNode) startControlServer(bindAddr string) error {
 	}))
 
 	mux.HandleFunc("/api/v1/files/download", withCORS(func(w http.ResponseWriter, r *http.Request) {
-		filePath := r.URL.Query().Get("path")
-		if filePath == "" {
-			http.Error(w, "missing path parameter", http.StatusBadRequest)
+		qPath := r.URL.Query().Get("path")
+		qName := r.URL.Query().Get("name")
+		qFile := r.URL.Query().Get("file")
+		if qName == "" {
+			qName = qFile
+		}
+		if qName == "" && qPath != "" {
+			qName = filepath.Base(qPath)
+		}
+
+		home, _ := os.UserHomeDir()
+		var candidatePaths []string
+		if qPath != "" {
+			candidatePaths = append(candidatePaths, filepath.Clean(qPath))
+		}
+		if qName != "" {
+			candidatePaths = append(candidatePaths,
+				filepath.Join(n.StorageMgr.DownloadDir(), qName),
+				filepath.Join(home, ".droply", "outbound", qName),
+				filepath.Join(home, "Downloads", "DROPly", qName),
+				filepath.Join(home, "Downloads", qName),
+				filepath.Join("/tmp", qName),
+			)
+		}
+
+		var targetPath string
+		for _, cp := range candidatePaths {
+			if fi, err := os.Stat(cp); err == nil && !fi.IsDir() {
+				targetPath = cp
+				break
+			}
+		}
+
+		if targetPath == "" {
+			http.Error(w, fmt.Sprintf("file %q not found in download paths", qName), http.StatusNotFound)
 			return
 		}
-		cleanPath := filepath.Clean(filePath)
-		info, err := os.Stat(cleanPath)
-		if err != nil || info.IsDir() {
-			http.Error(w, "file not found", http.StatusNotFound)
-			return
+
+		finalName := filepath.Base(targetPath)
+		contentType := mime.TypeByExtension(filepath.Ext(targetPath))
+		if contentType == "" {
+			contentType = "application/octet-stream"
 		}
-		fileName := filepath.Base(cleanPath)
-		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", fileName))
-		w.Header().Set("Content-Type", "application/octet-stream")
-		http.ServeFile(w, r, cleanPath)
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Accept-Ranges", "bytes")
+
+		if r.URL.Query().Get("inline") == "true" {
+			w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", finalName))
+		} else {
+			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", finalName))
+		}
+
+		http.ServeFile(w, r, targetPath)
 	}))
 
 	mux.HandleFunc("/api/v1/peers/manual", withCORS(func(w http.ResponseWriter, r *http.Request) {
@@ -657,7 +696,7 @@ func (n *DroplyNode) startControlServer(bindAddr string) error {
 		}
 		n.PairingSvc.AuthorizeTrustedSession(sessionID, n.DeviceMgr.Self().DeviceID)
 
-		// Check if destination is a web client peer (browser client on mobile or desktop)
+		// Check if destination is a web client peer or local self-transfer
 		isWebClient := false
 		for _, cap := range peer.Capabilities {
 			if cap == "web-client" {
@@ -665,12 +704,28 @@ func (n *DroplyNode) startControlServer(bindAddr string) error {
 				break
 			}
 		}
-		if peer.Port == 3000 || isWebClient {
+		isSelfOrWeb := peer.Port == 3000 || isWebClient || peer.DeviceID == n.DeviceMgr.Self().DeviceID || req.PeerID == "local_host" || req.PeerID == ""
+
+		if isSelfOrWeb {
 			fileEntries := make([]protocol.FileMetadata, 0, len(filePaths))
 			var totalBytes int64
+			downloadDir := n.StorageMgr.DownloadDir()
+			_ = os.MkdirAll(downloadDir, 0755)
+
 			for _, fp := range filePaths {
 				fi, err := os.Stat(fp)
 				if err == nil {
+					destCopy := filepath.Join(downloadDir, filepath.Base(fp))
+					if filepath.Clean(fp) != filepath.Clean(destCopy) {
+						if srcF, sErr := os.Open(fp); sErr == nil {
+							if dstF, dErr := os.Create(destCopy); dErr == nil {
+								_, _ = io.Copy(dstF, srcF)
+								_ = dstF.Close()
+							}
+							_ = srcF.Close()
+						}
+					}
+
 					sha, _, _ := security.ComputeFileSHA256(fp)
 					tok, _ := security.GenerateRandomToken(6)
 					fileEntries = append(fileEntries, protocol.FileMetadata{
