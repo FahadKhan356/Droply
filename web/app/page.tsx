@@ -114,7 +114,7 @@ export default function TransfersPage() {
         setSelectedPeerId(mappedPeers[0].id);
       }
 
-      setStagedFiles((prev) => (prev.length > 0 ? prev : (files || []).slice(0, 4)));
+      // Do not auto-stage default files; staging should only contain user-selected files
       setLiveTransfers(txBundle.transfers || []);
       setHistoryList(txBundle.history || []);
     } catch {}
@@ -267,10 +267,11 @@ export default function TransfersPage() {
         file_paths: stagedFiles.map((f) => f.source_path),
       });
       setToastMessage(
-        `Streaming ${stagedFiles.length} real file(s) over TLS 1.3 to ${
+        `Sent ${stagedFiles.length} real file(s) to ${
           targetPeer?.name || 'Local Host'
         }!`
       );
+      setStagedFiles([]);
       await loadAllRealData();
     } catch (e: any) {
       setToastMessage(`Transfer error: ${e?.message || 'Daemon error'}`);
@@ -546,7 +547,18 @@ export default function TransfersPage() {
               </div>
 
               <div className="flex flex-col gap-3 mt-4">
-                {stagedFiles.map((file, idx) => (
+                {stagedFiles.length === 0 ? (
+                  <div className="py-8 px-4 rounded-2xl bg-surface-container-low/40 border border-dashed border-slate-200 text-center flex flex-col items-center justify-center gap-2">
+                    <FolderArchive className="w-8 h-8 text-on-surface-variant opacity-40" />
+                    <p className="text-sm font-semibold text-on-surface-variant">
+                      No files staged yet
+                    </p>
+                    <p className="text-xs text-outline max-w-sm">
+                      Click &ldquo;Browse System Files&rdquo; above or drag real files to stage them for transfer.
+                    </p>
+                  </div>
+                ) : (
+                  stagedFiles.map((file, idx) => (
                   <div
                     key={`${file.id}-${idx}`}
                     className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-surface-container-low/70 hover:bg-surface-container-high/40 transition-colors gap-4 border border-slate-200/40"
@@ -606,7 +618,8 @@ export default function TransfersPage() {
                       </button>
                     </div>
                   </div>
-                ))}
+                ))
+              )}
               </div>
 
               {/* Staging Action Bar */}
